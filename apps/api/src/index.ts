@@ -1,0 +1,92 @@
+import { Hono, type Handler } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { secureHeaders } from 'hono/secure-headers';
+import { createAuthRoutes } from './auth';
+import type { AppEnv } from './auth';
+import { createCrmRoutes } from './crm';
+
+type WorkerEnv = AppEnv & { Bindings: { ASSETS: Fetcher } };
+
+const app = new Hono<WorkerEnv>();
+
+app.use('*', secureHeaders({
+  contentSecurityPolicy: {
+    defaultSrc: ["'self'"],
+    scriptSrc: ["'self'"],
+    styleSrc: ["'self'"],
+    imgSrc: ["'self'", 'data:'],
+    connectSrc: ["'self'"],
+    objectSrc: ["'none'"],
+    baseUri: ["'none'"],
+    formAction: ["'self'"],
+    frameAncestors: ["'none'"],
+  },
+  referrerPolicy: 'no-referrer',
+  permissionsPolicy: { camera: [], geolocation: [], microphone: [] },
+  strictTransportSecurity: 'max-age=31536000',
+  xFrameOptions: 'DENY',
+}));
+
+app.use('/api/*', async (c, next) => {
+  c.header('Cache-Control', 'no-store');
+  await next();
+});
+app.use('/api/*', bodyLimit({
+  maxSize: 16 * 1024,
+  onError: (c) => c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large.' } }, 413),
+}));
+
+app.get('/api/health', (c) => c.json({ status: 'ok' }));
+app.route('/api/auth', createAuthRoutes());
+app.route('/api/crm', createCrmRoutes());
+
+const renderApp: Handler<WorkerEnv> = async (c) => {
+  const asset = await c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url)));
+  if (!asset.ok) {
+    return c.text('Application unavailable.', 503);
+  }
+  c.header('Cache-Control', 'no-cache');
+  return c.newResponse(asset.body, 200, {
+    'Content-Type': 'text/html; charset=utf-8',
+  });
+};
+
+for (const path of ['/', '/index.html', '/app', '/app/clients', '/app/deals']) {
+  app.get(path, renderApp);
+}
+
+function isApi(path: string) {
+  return path === '/api' || path.startsWith('/api/');
+}
+
+app.notFound((c) => {
+  if (isApi(c.req.path)) {
+    c.header('Cache-Control', 'no-store');
+    return c.json({ error: { code: 'NOT_FOUND', message: 'API route not found.' } }, 404);
+  }
+  return c.text('Page not found.', 404);
+});
+
+app.onError((cause, c) => {
+  c.header('Cache-Control', 'no-store');
+  if (isApi(c.req.path)) {
+    if (/D1's free tier daily row (read|write) limit/i.test(cause.message)) {
+      c.header('Retry-After', String(86_400 - Math.floor(Date.now() / 1000) % 86_400));
+      return c.json({ error: { code: 'DATABASE_DAILY_LIMIT', message: 'The database daily limit resets at midnight UTC.' } }, 429);
+    }
+    if (/D1's maximum account storage limit|Exceeded maximum DB size/i.test(cause.message)) {
+      return c.json({ error: { code: 'DATABASE_STORAGE_LIMIT', message: 'Database storage is full. Contact the workspace administrator.' } }, 503);
+    }
+    if (/D1 DB is overloaded/i.test(cause.message)) {
+      return c.json({ error: { code: 'DATABASE_BUSY', message: 'The database is busy. Try again shortly.' } }, 503);
+    }
+  }
+  const requestId = crypto.randomUUID();
+  console.error('Unhandled application error', requestId);
+  if (isApi(c.req.path)) {
+    return c.json({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred.', requestId } }, 500);
+  }
+  return c.text(`Application unavailable. Reference: ${requestId}`, 500);
+});
+
+export default app;

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.wrangler/
+.wrangler.production.json
+.playwright/
+playwright-report/
+test-results/
+coverage/
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+*.sqlite
+*.sqlite-*
+*.log

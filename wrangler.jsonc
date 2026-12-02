@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "ai-business-hub",
+  "main": "apps/api/src/index.ts",
+  "compatibility_date": "2026-11-29",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": { "APP_ENV": "production" },
+  "assets": {
+    "directory": "./dist/web",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "run_worker_first": ["/", "/index.html", "/app", "/app/*", "/api", "/api/*", "/p/*"]
+  },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "ai-business-hub",
+    "migrations_dir": "migrations"
+  }]
+}
