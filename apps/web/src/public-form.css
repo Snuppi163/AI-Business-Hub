@@ -1,0 +1,16 @@
+.public-lead-main { margin-block-start: clamp(1rem, 4vw, 3rem); }
+.public-lead-panel { inline-size: min(100%, 680px); overflow-wrap: anywhere; }
+.public-lead-panel h1 { margin-block-start: 0; }
+.public-lead-fields { padding: 1.1rem 0 0; }
+.public-lead-fields input:not([type='checkbox']), .public-lead-fields textarea { inline-size: 100%; min-inline-size: 0; }
+.public-contact { display: grid; border: 1px solid var(--border); border-radius: .6rem; min-inline-size: 0; padding: .65rem; margin: 0; }
+.public-contact legend { padding-inline: .3rem; color: var(--subtext); font-size: .85rem; }
+.public-lead-fields .public-consent { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .6rem; font-weight: 500; white-space: pre-wrap; }
+.public-consent input { inline-size: 1.15rem; block-size: 1.15rem; min-block-size: 0; margin: .1rem 0; accent-color: var(--accent); }
+.public-trap { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+.public-challenge { min-inline-size: 0; }
+.public-form-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
+.public-form-actions .button { justify-content: center; }
+.form-replay { padding-block-start: .7rem; }
+.form-done { display: grid; justify-items: start; gap: .65rem; margin-block-start: 1rem; }
+.form-done > svg { color: var(--green); }

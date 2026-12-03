@@ -111,11 +111,17 @@ async function findOpenPort(): Promise<number> {
   return address.port
 }
 
-async function startWorker(persist: string) {
+interface FixtureOptions {
+  entry?: string;
+  scheduled?: boolean;
+}
+
+async function startWorker(persist: string, options: FixtureOptions) {
   const port = await findOpenPort()
   const origin = `http://127.0.0.1:${port}`
   const worker = spawn(process.execPath, [
-    wrangler, 'dev', '--local', '--persist-to', persist, '--ip', '127.0.0.1',
+    wrangler, 'dev', ...(options.entry ? [options.entry] : []),
+    ...(options.scheduled ? ['--test-scheduled'] : []), '--local', '--persist-to', persist, '--ip', '127.0.0.1',
     '--port', String(port), '--inspector-port', '0', '--var', 'APP_ENV:test',
   ], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
 
@@ -155,12 +161,12 @@ async function startWorker(persist: string) {
   throw new Error(`Local Worker failed to start. Build the web assets with npm run build.\n${logs}`)
 }
 
-export async function startFixtureRuntime() {
+export async function startFixtureRuntime(options: FixtureOptions = {}) {
   const d1 = await createLocalD1()
   try {
     await d1.migrate()
     await d1.seed()
-    const worker = await startWorker(d1.persist)
+    const worker = await startWorker(d1.persist, options)
     return {
       origin: worker.origin,
       fixtures: d1.fixtures,

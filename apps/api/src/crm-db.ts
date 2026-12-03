@@ -31,7 +31,7 @@ export const listQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
 
-export function page<T extends Client | Deal>(rows: T[], limit: number) {
+export function page<T extends { id: string; createdAt: number }>(rows: T[], limit: number) {
   const items = rows.slice(0, limit);
   const last = items.at(-1);
   return {

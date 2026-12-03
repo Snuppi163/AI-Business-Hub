@@ -14,4 +14,9 @@ const source = new URL('../wrangler.jsonc', import.meta.url);
 const config = JSON.parse(await readFile(source, 'utf8'));
 config.d1_databases[0].database_id = id;
 config.d1_databases[0].database_name = name;
+const siteKey = process.env.TURNSTILE_SITE_KEY;
+if (siteKey) {
+  if (!/^[A-Za-z0-9_-]{1,120}$/.test(siteKey)) throw new Error('Check the public TURNSTILE_SITE_KEY format.');
+  config.vars.TURNSTILE_SITE_KEY = siteKey;
+}
 await writeFile(fileURLToPath(new URL('../.wrangler.production.json', import.meta.url)), JSON.stringify(config, null, 2));

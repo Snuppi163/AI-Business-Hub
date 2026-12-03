@@ -25,7 +25,7 @@ export async function request<T>(path: string, schema: z.ZodType<T> | null, opti
   }
   const response = await fetch(path, {
     ...init,
-    credentials: 'same-origin',
+    credentials: init.credentials ?? 'same-origin',
     headers,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   })
