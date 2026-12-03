@@ -151,7 +151,7 @@ async function startWorker(persist: string, options: FixtureOptions) {
   while (Date.now() < deadline && worker.exitCode === null && worker.signalCode === null) {
     try {
       const ready = await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(1_000) })
-      if (ready.ok) return { origin, dispose }
+      if (ready.ok) return { origin, dispose, getLogs: () => logs }
     } catch {
       // Wrangler is still starting.
     }
@@ -169,6 +169,7 @@ export async function startFixtureRuntime(options: FixtureOptions = {}) {
     const worker = await startWorker(d1.persist, options)
     return {
       origin: worker.origin,
+      getLogs: worker.getLogs,
       fixtures: d1.fixtures,
       query: d1.query,
       async dispose() {

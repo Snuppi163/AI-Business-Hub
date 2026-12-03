@@ -6,7 +6,7 @@ import type { AppEnv } from './auth';
 import { createCrmRoutes } from './crm';
 import { runLeadQueue } from './lead-processor';
 import { createIntakeRoutes } from './lead-workspace';
-import { createPublicLeadRoutes, type PublicIntakeEnv } from './public-leads';
+import { createPublicLeadRoutes, logPublicIntakeFailure, type PublicIntakeEnv } from './public-leads';
 import { createAgentRoutes, type AgentEnv } from './agent-api';
 import { agentProvider } from './agent-provider';
 import { runAgentQueue } from './agent-runtime';
@@ -84,14 +84,17 @@ app.notFound((c) => {
 app.onError((cause, c) => {
   c.header('Cache-Control', 'no-store');
   if (isApi(c.req.path)) {
+    const publicIntake = c.req.path.startsWith('/api/public/leads/');
     if (/D1's free tier daily row (read|write) limit/i.test(cause.message)) {
       c.header('Retry-After', String(86_400 - Math.floor(Date.now() / 1000) % 86_400));
       return c.json({ error: { code: 'DATABASE_DAILY_LIMIT', message: 'The database daily limit resets at midnight UTC.' } }, 429);
     }
     if (/D1's maximum account storage limit|Exceeded maximum DB size/i.test(cause.message)) {
+      if (publicIntake) logPublicIntakeFailure(c.req.method, { reason: 'database_storage_limit' });
       return c.json({ error: { code: 'DATABASE_STORAGE_LIMIT', message: 'Database storage is full. Contact the workspace administrator.' } }, 503);
     }
     if (/D1 DB is overloaded/i.test(cause.message)) {
+      if (publicIntake) logPublicIntakeFailure(c.req.method, { reason: 'database_busy' });
       return c.json({ error: { code: 'DATABASE_BUSY', message: 'The database is busy. Try again shortly.' } }, 503);
     }
   }
