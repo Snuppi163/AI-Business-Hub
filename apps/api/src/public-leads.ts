@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { phoneKey, publicLeadData, publicLeadSchema } from '../../../packages/shared/src/intake';
 import { authError, mutationOrigin, sha256Hex, type AppEnv } from './auth';
 import { normalizeSearch } from './crm-db';
+import { verifyTurnstile, type SiteverifyDiagnostic } from './turnstile';
 
 export type PublicIntakeEnv = AppEnv & {
   Bindings: {
@@ -14,14 +15,12 @@ export type PublicIntakeEnv = AppEnv & {
 
 const quotas = { sourceDay: 40, organizationDay: 100, platformDay: 500, organizationPending: 60, platformPending: 250 };
 const id = z.uuid();
-const challengeReply = z.object({
-  success: z.boolean(),
-  hostname: z.string().optional(),
-  action: z.string().optional(),
-  cdata: z.string().optional(),
-});
 
 type IntakeContext = Context<PublicIntakeEnv>;
+type IntakeDiagnostic = SiteverifyDiagnostic
+  | { reason: 'turnstile_bindings_missing'; siteKeyConfigured: boolean; secretConfigured: boolean }
+  | { reason: 'turnstile_token_missing' | 'rate_limiter_binding_missing' | 'rate_limiter_error'
+    | 'edge_ip_header_missing' | 'edge_ip_header_invalid' | 'database_storage_limit' | 'database_busy' };
 
 interface SourceRow {
   id: string;
@@ -39,7 +38,12 @@ function loopback(c: IntakeContext) {
     && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(c.req.url).hostname);
 }
 
-function unavailable(c: IntakeContext) {
+export function logPublicIntakeFailure(method: string, diagnostic: IntakeDiagnostic) {
+  console.warn({ event: 'public_intake_failure', method, ...diagnostic });
+}
+
+function unavailable(c: IntakeContext, diagnostic: IntakeDiagnostic) {
+  logPublicIntakeFailure(c.req.method, diagnostic);
   return authError(c, 503, 'PUBLIC_INTAKE_UNAVAILABLE', 'Public intake is temporarily unavailable.');
 }
 
@@ -57,9 +61,15 @@ async function allowEdgeRequest(c: IntakeContext) {
   if (loopback(c)) return true;
   const ip = c.req.header('CF-Connecting-IP');
   const limiter = c.env.PUBLIC_LEAD_RATE_LIMITER;
-  if (!limiter || !ip || ip.length > 64) return unavailable(c);
+  if (!limiter) return unavailable(c, { reason: 'rate_limiter_binding_missing' });
+  if (!ip) return unavailable(c, { reason: 'edge_ip_header_missing' });
+  if (ip.length > 64) return unavailable(c, { reason: 'edge_ip_header_invalid' });
   const key = `lead-intake:${c.req.method}:${ip}`;
-  return (await limiter.limit({ key })).success ? true : limitExceeded(c, 60);
+  try {
+    return (await limiter.limit({ key })).success ? true : limitExceeded(c, 60);
+  } catch {
+    return unavailable(c, { reason: 'rate_limiter_error' });
+  }
 }
 
 function findSource(db: D1Database, sourceId: string) {
@@ -77,33 +87,25 @@ function replay(c: IntakeContext, stored: string, incoming: string) {
   return c.json({ accepted: true }, 200);
 }
 
-async function verifyChallenge(c: IntakeContext, token: string | undefined, sourceId: string, requestKey: string) {
-  if (loopback(c)) return 'valid';
-  const secret = c.env.TURNSTILE_SECRET;
-  if (!secret || !c.env.TURNSTILE_SITE_KEY) return 'unavailable';
-  if (!token) return 'invalid';
-  const hex = await sha256Hex(`${sourceId}:${requestKey}:${token}`);
-  const verificationId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-  try {
-    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-      method: 'POST',
-      body: new URLSearchParams({ secret, response: token, idempotency_key: verificationId }),
-      redirect: 'error',
-      signal: AbortSignal.timeout(6500),
-    });
-    if (!response.ok) return 'unavailable';
-    const parsed = challengeReply.safeParse(await response.json());
-    if (!parsed.success) return 'unavailable';
-    const { success, hostname, action, cdata } = parsed.data;
-    return success && hostname === new URL(c.req.url).hostname && action === 'lead_submit' && cdata === sourceId
-      ? 'valid'
-      : 'invalid';
-  } catch {
-    return 'unavailable';
-  }
+function missingTurnstileBindings(c: IntakeContext) {
+  return {
+    reason: 'turnstile_bindings_missing',
+    siteKeyConfigured: Boolean(c.env.TURNSTILE_SITE_KEY),
+    secretConfigured: Boolean(c.env.TURNSTILE_SECRET),
+  } as const;
 }
 
-export function createPublicLeadRoutes() {
+async function verifyChallenge(c: IntakeContext, token: string | undefined, sourceId: string, requestKey: string, send?: typeof fetch) {
+  if (loopback(c)) return { outcome: 'valid' } as const;
+  const secret = c.env.TURNSTILE_SECRET;
+  if (!secret || !c.env.TURNSTILE_SITE_KEY) {
+    return { outcome: 'unavailable', diagnostic: missingTurnstileBindings(c) } as const;
+  }
+  if (!token) return { outcome: 'invalid', diagnostic: { reason: 'turnstile_token_missing' } } as const;
+  return verifyTurnstile({ secret, token, hostname: new URL(c.req.url).hostname, sourceId, requestKey }, send);
+}
+
+export function createPublicLeadRoutes(sendSiteverify?: typeof fetch) {
   const app = new Hono<PublicIntakeEnv>();
 
   app.get('/:sourceId', async (c) => {
@@ -114,7 +116,7 @@ export function createPublicLeadRoutes() {
     const source = await findSource(c.env.DB, sourceId.data.toLowerCase());
     if (!source?.active) return sourceUnavailable(c);
     const siteKey = loopback(c) ? null : c.env.TURNSTILE_SITE_KEY;
-    if (siteKey !== null && (!siteKey || !c.env.TURNSTILE_SECRET)) return unavailable(c);
+    if (siteKey !== null && (!siteKey || !c.env.TURNSTILE_SECRET)) return unavailable(c, missingTurnstileBindings(c));
     return c.json({
       id: source.id,
       name: source.name,
@@ -161,12 +163,13 @@ export function createPublicLeadRoutes() {
       return authError(c, 400, 'VALIDATION_ERROR', 'This form does not accept one or more of the supplied fields.');
     }
 
-    const challenge = await verifyChallenge(c, parsed.data.turnstileToken, source.id, requestKey);
-    if (challenge !== 'valid') {
+    const challenge = await verifyChallenge(c, parsed.data.turnstileToken, source.id, requestKey, sendSiteverify);
+    if (challenge.outcome !== 'valid') {
       // Another request can commit the same submission while the challenge is being validated.
       const concurrent = await existing();
       if (concurrent) return replay(c, concurrent.hash, requestHash);
-      if (challenge === 'unavailable') return unavailable(c);
+      if (challenge.outcome === 'unavailable') return unavailable(c, challenge.diagnostic);
+      logPublicIntakeFailure(c.req.method, challenge.diagnostic);
       return authError(c, 400, 'CHALLENGE_REQUIRED', 'Complete the verification and try again.');
     }
 

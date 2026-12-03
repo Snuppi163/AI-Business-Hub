@@ -39,10 +39,25 @@
 
 1. Откройте **Turnstile → Add widget**. Настройте виджет для точного имени хоста Worker, включая поддомен `workers.dev`, без `https://` и пути. Данные хоста проверьте в **Workers & Pages → Worker → Settings → Domains & Routes**. Для первого Worker имя доступно после согласованной первой публикации. [Создание виджета](https://developers.cloudflare.com/turnstile/get-started/widget-management/dashboard/) · [Планы](https://developers.cloudflare.com/turnstile/plans/)
 2. Скопируйте публичный **Site Key** в переменную `TURNSTILE_SITE_KEY` окружения GitHub `production`. Workflow передаёт её в настройки Worker при следующем подтверждённом запуске.
-3. В панели Cloudflare откройте **Workers & Pages → Worker → Settings**. В **Variables and Secrets** добавьте `TURNSTILE_SECRET` с типом **Secret** и значением **Secret Key** виджета. Храните его в Cloudflare. [Secrets в Workers](https://developers.cloudflare.com/workers/configuration/secrets/)
+3. В панели Cloudflare откройте **Workers & Pages → Worker → Settings**. В **Variables and Secrets** добавьте `TURNSTILE_SECRET` с типом **Secret** и значением **Secret Key** того же виджета. Храните его в Cloudflare. [Secrets в Workers](https://developers.cloudflare.com/workers/configuration/secrets/)
 4. Перед выдачей ссылки создайте согласованный тестовый источник в рабочем пространстве и включите приём. Проверьте форму, отправку, обработку и затем отключите источник. При отсутствии настройки защиты новые публичные заявки отклоняются с `PUBLIC_INTAKE_UNAVAILABLE`. [Облачные smoke-сценарии](TESTING.md#проверки-после-развёртывания)
 
 В `wrangler.jsonc` уже указан триггер `* * * * *`. Подтверждённое развёртывание настраивает его вместе с Worker. Проверьте расписание в разделе триггеров Cloudflare и дождитесь автоматической обработки согласованной тестовой заявки. Изменение расписания может распространяться до 15 минут. [Cloudflare Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)
+
+### Диагностика HTTP 503 при отправке формы
+
+Сверьте поле `error.code` ответа API и событие `public_intake_failure` в **Workers & Pages → ai-business-hub → Observability → Live logs**. `outcome: ok` означает, что Worker завершил обработку запроса, в том числе когда он явно вернул 503. Успешное прохождение виджета в браузере подтверждает получение токена. Проверка ключа виджета и токена на сервере выполняется отдельным запросом. [Cloudflare Live Logs](https://developers.cloudflare.com/workers/observability/logs/real-time-logs/) · [Siteverify](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/)
+
+| Поля журнала | Что проверить |
+| --- | --- |
+| `turnstile_bindings_missing` | В журнале указано наличие ключей. Сверьте `TURNSTILE_SITE_KEY` в активной версии Worker и имя секрета `TURNSTILE_SECRET` в Cloudflare. |
+| `rate_limiter_binding_missing`, `rate_limiter_error`, `edge_ip_header_missing`, `edge_ip_header_invalid` | Сверьте привязку `PUBLIC_LEAD_RATE_LIMITER` и маршрут запроса через Cloudflare. |
+| `siteverify_http_error`, `siteverify_rejected` | Сверьте `siteverifyStatus` и `errorCodes`. При `invalid-input-secret` проверьте, что секрет актуален и относится к тому же виджету. |
+| `siteverify_request_invalid`, `siteverify_network_error`, `siteverify_timeout`, `siteverify_redirect` | Сверьте версию Worker и доступность Siteverify. При редиректе сервер завершает проверку на первом ответе. |
+| `siteverify_invalid_json`, `siteverify_body_error`, `siteverify_invalid_schema`, `siteverify_identity_mismatch` | Сверьте статус и имена полей. При несовпадении идентичности проверьте разрешённый hostname виджета и соответствие формы источнику. |
+| `database_storage_limit`, `database_busy` | Если код API начинается с `DATABASE_`, проверьте состояние D1. |
+
+Для диагностики достаточно времени запроса, статуса API, `reason`, `siteverifyStatus`, `errorCodes` и имён полей. Ключи, токены, IP и содержимое запроса в диагностические события не записываются. Рабочий виджет проверяют при согласованной проверке после публикации. [Сценарий проверки](TESTING.md#проверки-после-развёртывания)
 
 ## Окружения и обновления
 
