@@ -7,8 +7,11 @@ import { createCrmRoutes } from './crm';
 import { runLeadQueue } from './lead-processor';
 import { createIntakeRoutes } from './lead-workspace';
 import { createPublicLeadRoutes, type PublicIntakeEnv } from './public-leads';
+import { createAgentRoutes, type AgentEnv } from './agent-api';
+import { agentProvider } from './agent-provider';
+import { runAgentQueue } from './agent-runtime';
 
-type WorkerEnv = AppEnv & PublicIntakeEnv & { Bindings: { ASSETS: Fetcher } };
+type WorkerEnv = AppEnv & PublicIntakeEnv & AgentEnv & { Bindings: { ASSETS: Fetcher } };
 
 const app = new Hono<WorkerEnv>();
 
@@ -48,6 +51,7 @@ app.route('/api/auth', createAuthRoutes());
 app.route('/api/crm', createCrmRoutes());
 app.route('/api/intake', createIntakeRoutes());
 app.route('/api/public/leads', createPublicLeadRoutes());
+app.route('/api/agents', createAgentRoutes());
 
 const renderApp: Handler<WorkerEnv> = async (c) => {
   const asset = await c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url)));
@@ -61,7 +65,7 @@ const renderApp: Handler<WorkerEnv> = async (c) => {
 };
 
 for (const path of ['/', '/index.html', '/app', '/app/clients', '/app/deals', '/app/leads', '/app/leads/:leadId',
-  '/app/sources', '/app/events', '/app/tasks', '/p/:sourceId']) {
+  '/app/sources', '/app/events', '/app/tasks', '/app/agents', '/app/agents/:runId', '/p/:sourceId']) {
   app.get(path, renderApp);
 }
 
@@ -103,5 +107,7 @@ export default {
   fetch: app.fetch,
   async scheduled(_controller: ScheduledController, env: WorkerEnv['Bindings']) {
     await runLeadQueue(env.DB);
+    const provider = agentProvider(env);
+    if (provider) await runAgentQueue(env.DB, provider);
   },
 } satisfies ExportedHandler<WorkerEnv['Bindings']>;

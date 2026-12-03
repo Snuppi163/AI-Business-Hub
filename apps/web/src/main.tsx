@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, BriefcaseBusiness, ChevronRight, ClipboardList, Eye, EyeOff, FormInput, Inbox, LayoutDashboard, ListTodo, LogOut, Moon, Sun, Users, Workflow } from 'lucide-react'
+import { ArrowLeft, BriefcaseBusiness, ChevronRight, ClipboardList, Eye, EyeOff, FormInput, Inbox, LayoutDashboard, ListTodo, LogOut, Moon, Sparkles, Sun, Users, Workflow } from 'lucide-react'
 import { StrictMode, Suspense, lazy, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { accessKeySchema, sessionSchema, type Session } from '../../../packages/shared/src/index.js'
@@ -16,6 +16,7 @@ const Leads = lazy(() => import('./lead-inbox'))
 const Tasks = lazy(() => import('./tasks'))
 const Sources = lazy(() => import('./sources'))
 const Events = lazy(() => import('./intake-events'))
+const Agents = lazy(() => import('./agent-studio'))
 
 const navigation = [
   { path: '/app', label: 'overview', Icon: LayoutDashboard },
@@ -25,6 +26,7 @@ const navigation = [
   { path: '/app/tasks', label: 'tasks', Icon: ListTodo },
   { path: '/app/sources', label: 'sources', Icon: FormInput },
   { path: '/app/events', label: 'events', Icon: ClipboardList },
+  { path: '/app/agents', label: 'agents', Icon: Sparkles },
 ] as const
 
 const sessionKey = ['session'] as const
@@ -134,7 +136,8 @@ function Login({ controls, t, expired, onLogin }: { controls: React.ReactNode; t
 
 function Shell({ path, session, language, t, controls, onSignOut }: { path: string; session: Session; language: Language; t: Translate; controls: React.ReactNode; onSignOut: () => void }) {
   const leadId = /^\/app\/leads\/([^/]+)$/.exec(path)?.[1]
-  const activePath = leadId ? '/app/leads' : path
+  const runId = /^\/app\/agents\/([^/]+)$/.exec(path)?.[1]
+  const activePath = leadId ? '/app/leads' : runId ? '/app/agents' : path
   const pages = navigation.filter(({ label }) => label !== 'sources' || session.role === 'owner')
   const page = pages.find(({ path: target }) => target === activePath)
   const intake = { t, language, workspace: session }
@@ -179,6 +182,7 @@ function Shell({ path, session, language, t, controls, onSignOut }: { path: stri
           {activePath === '/app/leads' && <Leads {...intake} leadId={leadId} />}
           {path === '/app/tasks' && <Tasks {...intake} />}
           {path === '/app/events' && <Events {...intake} />}
+          {activePath === '/app/agents' && <Agents {...intake} runId={runId} />}
           {path === '/app/sources' && (session.role === 'owner'
             ? <Sources {...intake} />
             : <Empty icon={<FormInput aria-hidden="true" />} title={t('sources')}>{t('sourceOwnerOnly')}</Empty>)}

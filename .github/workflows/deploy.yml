@@ -30,6 +30,7 @@ jobs:
       D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
       D1_DATABASE_NAME: ${{ vars.D1_DATABASE_NAME }}
       TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
+      AGENT_AI_ENABLED: ${{ vars.AGENT_AI_ENABLED }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
