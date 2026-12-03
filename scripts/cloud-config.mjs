@@ -19,4 +19,8 @@ if (siteKey) {
   if (!/^[A-Za-z0-9_-]{1,120}$/.test(siteKey)) throw new Error('Check the public TURNSTILE_SITE_KEY format.');
   config.vars.TURNSTILE_SITE_KEY = siteKey;
 }
+if (process.env.AGENT_AI_ENABLED === '1') {
+  config.ai = { binding: 'AI' };
+  config.vars.AGENT_AI_ENABLED = '1';
+}
 await writeFile(fileURLToPath(new URL('../.wrangler.production.json', import.meta.url)), JSON.stringify(config, null, 2));
