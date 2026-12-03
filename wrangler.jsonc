@@ -6,6 +6,12 @@
   "workers_dev": true,
   "preview_urls": false,
   "vars": { "APP_ENV": "production" },
+  "triggers": { "crons": ["* * * * *"] },
+  "ratelimits": [{
+    "name": "PUBLIC_LEAD_RATE_LIMITER",
+    "namespace_id": "1021",
+    "simple": { "limit": 20, "period": 60 }
+  }],
   "assets": {
     "directory": "./dist/web",
     "binding": "ASSETS",

@@ -1,13 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { BriefcaseBusiness, ChartNoAxesColumnIncreasing, Trophy, Users } from 'lucide-react'
 import { dealStages, summarySchema, type Session } from '../../../packages/shared/src/index.js'
+import { intakeMetricsSchema } from '../../../packages/shared/src/intake.js'
 import { errorMessage, request } from './api'
 import { formatNumber, stageLabels, workspaceKey } from './crm'
 import type { Language, Translate } from './i18n'
 import { Failure, Link, PageHeading, Pending } from './ui'
+import './intake.css'
 
 export default function Overview({ t, language, workspace }: { t: Translate; language: Language; workspace: Session }) {
   const summary = useQuery({ queryKey: [...workspaceKey(workspace), 'summary'], queryFn: ({ signal }) => request('/api/crm/summary', summarySchema, { signal, workspace }) })
+  const intake = useQuery({ queryKey: [...workspaceKey(workspace), 'intake', 'metrics'], queryFn: ({ signal }) => request('/api/intake/metrics', intakeMetricsSchema, { signal, workspace }), enabled: workspace.role !== 'demo' })
   return <>
     <PageHeading title={t('overviewTitle')} description={t('overviewDescription')} />
     {summary.isPending && <Pending t={t} />}
@@ -33,5 +36,15 @@ export default function Overview({ t, language, workspace }: { t: Translate; lan
         </div>
       </section>
     </>}
+    {workspace.role !== 'demo' && <section className="pipeline-summary intake-stats">
+      <header className="section-heading"><h2>{t('metricsTitle')}</h2><Link path="/app/leads" className="button secondary">{t('leads')}</Link></header>
+      {intake.isPending && <Pending t={t} />}
+      {intake.isError && <Failure t={t} retry={() => void intake.refetch()}>{t(errorMessage(intake.error))}</Failure>}
+      {intake.data && <dl>
+        {(['accepted', 'processed', 'pending', 'failed', 'review', 'createdDeals', 'openTasks', 'completedTasks'] as const).map((metric) => <div key={metric}>
+          <dt>{t(metric)}</dt><dd>{formatNumber(intake.data[metric], language)}</dd>
+        </div>)}
+      </dl>}
+    </section>}
   </>
 }

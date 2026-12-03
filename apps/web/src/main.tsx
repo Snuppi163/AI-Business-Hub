@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, BriefcaseBusiness, ChevronRight, Eye, EyeOff, LayoutDashboard, LogOut, Moon, Sun, Users, Workflow } from 'lucide-react'
+import { ArrowLeft, BriefcaseBusiness, ChevronRight, ClipboardList, Eye, EyeOff, FormInput, Inbox, LayoutDashboard, ListTodo, LogOut, Moon, Sun, Users, Workflow } from 'lucide-react'
 import { StrictMode, Suspense, lazy, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { accessKeySchema, sessionSchema, type Session } from '../../../packages/shared/src/index.js'
@@ -11,11 +11,20 @@ import './style.css'
 const Overview = lazy(() => import('./overview'))
 const Clients = lazy(() => import('./clients'))
 const Deals = lazy(() => import('./deals'))
+const PublicLeadPage = lazy(() => import('./public-form'))
+const Leads = lazy(() => import('./lead-inbox'))
+const Tasks = lazy(() => import('./tasks'))
+const Sources = lazy(() => import('./sources'))
+const Events = lazy(() => import('./intake-events'))
 
 const navigation = [
   { path: '/app', label: 'overview', Icon: LayoutDashboard },
   { path: '/app/clients', label: 'clients', Icon: Users },
   { path: '/app/deals', label: 'deals', Icon: BriefcaseBusiness },
+  { path: '/app/leads', label: 'leads', Icon: Inbox },
+  { path: '/app/tasks', label: 'tasks', Icon: ListTodo },
+  { path: '/app/sources', label: 'sources', Icon: FormInput },
+  { path: '/app/events', label: 'events', Icon: ClipboardList },
 ] as const
 
 const sessionKey = ['session'] as const
@@ -124,7 +133,11 @@ function Login({ controls, t, expired, onLogin }: { controls: React.ReactNode; t
 }
 
 function Shell({ path, session, language, t, controls, onSignOut }: { path: string; session: Session; language: Language; t: Translate; controls: React.ReactNode; onSignOut: () => void }) {
-  const page = navigation.find(({ path: target }) => target === path)
+  const leadId = /^\/app\/leads\/([^/]+)$/.exec(path)?.[1]
+  const activePath = leadId ? '/app/leads' : path
+  const pages = navigation.filter(({ label }) => label !== 'sources' || session.role === 'owner')
+  const page = pages.find(({ path: target }) => target === activePath)
+  const intake = { t, language, workspace: session }
   const canWrite = ['owner', 'admin', 'manager'].includes(session.role)
   const signOut = useMutation({ mutationFn: () => request('/api/auth/logout', null, { method: 'POST', workspace: session }), onSuccess: onSignOut })
   const revoke = useMutation({ mutationFn: () => request('/api/auth/revoke-sessions', null, { method: 'POST', workspace: session }), onSuccess: onSignOut })
@@ -138,7 +151,7 @@ function Shell({ path, session, language, t, controls, onSignOut }: { path: stri
       <div className="sidebar-main">
         <div className="side-group">{t('workspace')}</div>
         <nav className="side-nav" aria-label={t('navigation')}>
-          {navigation.map(({ path: target, label, Icon }) => <Link key={target} path={target} active={path === target} className="nav-link"><Icon size={20} aria-hidden="true" /><span>{t(label)}</span></Link>)}
+          {pages.map(({ path: target, label, Icon }) => <Link key={target} path={target} active={activePath === target} className="nav-link"><Icon size={20} aria-hidden="true" /><span>{t(label)}</span></Link>)}
         </nav>
       </div>
       <div className="sidebar-bottom"><span title={t('activeOrganization')}>{session.organization.name}</span></div>
@@ -163,7 +176,13 @@ function Shell({ path, session, language, t, controls, onSignOut }: { path: stri
           {path === '/app' && <Overview t={t} language={language} workspace={session} />}
           {path === '/app/clients' && <Clients t={t} language={language} canWrite={canWrite} workspace={session} />}
           {path === '/app/deals' && <Deals t={t} language={language} canWrite={canWrite} workspace={session} />}
-          {!page && <Empty icon={<LayoutDashboard aria-hidden="true" />} title={t('pageNotFound')} action={<Link path="/app" className="button primary">{t('goOverview')}</Link>}>{null}</Empty>}
+          {activePath === '/app/leads' && <Leads {...intake} leadId={leadId} />}
+          {path === '/app/tasks' && <Tasks {...intake} />}
+          {path === '/app/events' && <Events {...intake} />}
+          {path === '/app/sources' && (session.role === 'owner'
+            ? <Sources {...intake} />
+            : <Empty icon={<FormInput aria-hidden="true" />} title={t('sources')}>{t('sourceOwnerOnly')}</Empty>)}
+          {!page && path !== '/app/sources' && <Empty icon={<LayoutDashboard aria-hidden="true" />} title={t('pageNotFound')} action={<Link path="/app" className="button primary">{t('goOverview')}</Link>}>{null}</Empty>}
         </Suspense>
       </main>
     </div>
@@ -256,6 +275,9 @@ function App() {
   </div>
 
   if (path === '/') return <Landing controls={controls} t={t} />
+  const publicSource = /^\/p\/([^/]+)$/.exec(path)?.[1]
+  if (publicSource) return <Suspense fallback={<Pending t={t} />}><PublicLeadPage sourceId={publicSource} language={language} t={t}
+    header={<><Link path="/"><Brand /></Link>{controls}</>} /></Suspense>
   if (!path.startsWith('/app/') && path !== '/app') return <div className="public-shell">
     <header className="public-header"><Link path="/"><Brand /></Link>{controls}</header>
     <main className="login-main"><Empty icon={<LayoutDashboard aria-hidden="true" />} title={t('pageNotFound')} action={<Link path="/" className="button primary">{t('home')}</Link>}>{null}</Empty></main>

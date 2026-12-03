@@ -4,15 +4,19 @@ import { secureHeaders } from 'hono/secure-headers';
 import { createAuthRoutes } from './auth';
 import type { AppEnv } from './auth';
 import { createCrmRoutes } from './crm';
+import { runLeadQueue } from './lead-processor';
+import { createIntakeRoutes } from './lead-workspace';
+import { createPublicLeadRoutes, type PublicIntakeEnv } from './public-leads';
 
-type WorkerEnv = AppEnv & { Bindings: { ASSETS: Fetcher } };
+type WorkerEnv = AppEnv & PublicIntakeEnv & { Bindings: { ASSETS: Fetcher } };
 
 const app = new Hono<WorkerEnv>();
 
-app.use('*', secureHeaders({
+const headers = (publicForm: boolean) => secureHeaders({
   contentSecurityPolicy: {
     defaultSrc: ["'self'"],
-    scriptSrc: ["'self'"],
+    scriptSrc: publicForm ? ["'self'", 'https://challenges.cloudflare.com'] : ["'self'"],
+    frameSrc: publicForm ? ['https://challenges.cloudflare.com'] : ["'none'"],
     styleSrc: ["'self'"],
     imgSrc: ["'self'", 'data:'],
     connectSrc: ["'self'"],
@@ -25,7 +29,10 @@ app.use('*', secureHeaders({
   permissionsPolicy: { camera: [], geolocation: [], microphone: [] },
   strictTransportSecurity: 'max-age=31536000',
   xFrameOptions: 'DENY',
-}));
+});
+const standardHeaders = headers(false);
+const publicFormHeaders = headers(true);
+app.use('*', (c, next) => c.req.path.startsWith('/p/') ? publicFormHeaders(c, next) : standardHeaders(c, next));
 
 app.use('/api/*', async (c, next) => {
   c.header('Cache-Control', 'no-store');
@@ -39,6 +46,8 @@ app.use('/api/*', bodyLimit({
 app.get('/api/health', (c) => c.json({ status: 'ok' }));
 app.route('/api/auth', createAuthRoutes());
 app.route('/api/crm', createCrmRoutes());
+app.route('/api/intake', createIntakeRoutes());
+app.route('/api/public/leads', createPublicLeadRoutes());
 
 const renderApp: Handler<WorkerEnv> = async (c) => {
   const asset = await c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url)));
@@ -51,7 +60,8 @@ const renderApp: Handler<WorkerEnv> = async (c) => {
   });
 };
 
-for (const path of ['/', '/index.html', '/app', '/app/clients', '/app/deals']) {
+for (const path of ['/', '/index.html', '/app', '/app/clients', '/app/deals', '/app/leads', '/app/leads/:leadId',
+  '/app/sources', '/app/events', '/app/tasks', '/p/:sourceId']) {
   app.get(path, renderApp);
 }
 
@@ -89,4 +99,9 @@ app.onError((cause, c) => {
   return c.text(`Application unavailable. Reference: ${requestId}`, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(_controller: ScheduledController, env: WorkerEnv['Bindings']) {
+    await runLeadQueue(env.DB);
+  },
+} satisfies ExportedHandler<WorkerEnv['Bindings']>;
