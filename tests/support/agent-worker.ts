@@ -5,10 +5,10 @@ import { claimAgentRun, type AgentClaim } from '../../apps/api/src/agent-store';
 
 type Env = Parameters<typeof app.scheduled>[1];
 
-function completion(action: object | string) {
+function completion(action: object | string, outputTokens = 40) {
   return Response.json({
     choices: [{ index: 0, message: { content: typeof action === 'string' ? action : JSON.stringify(action), role: 'assistant' }, finish_reason: 'stop' }],
-    usage: { prompt_tokens: 100, completion_tokens: 40 },
+    usage: { prompt_tokens: 100, completion_tokens: outputTokens },
   });
 }
 
@@ -16,9 +16,9 @@ const fakeBinding = {
   async run(_model: string, input: { messages: { role: string; content: string }[] }) {
     const data = input.messages.find((message) => message.role === 'user');
     if (!data) return completion({ kind: 'final', summary: 'Готово' });
-    const { lead, observations } = JSON.parse(data.content) as {
+    const { lead, nextTool } = JSON.parse(data.content) as {
       lead: { subject: string; message: string };
-      observations: { tool: string }[];
+      nextTool: string | null;
     };
     if (lead.subject === 'cancel') await new Promise((resolve) => setTimeout(resolve, 1400));
     if (lead.subject === 'malformed') return completion('{ malformed');
@@ -28,20 +28,32 @@ const fakeBinding = {
     if (lead.subject === 'long retry') return new Response(null, { status: 429, headers: { 'Retry-After': '3600' } });
     if (lead.subject === 'timeout') return new Response(null, { status: 504 });
     if (lead.subject === 'classify') return completion({ kind: 'tool', tool: 'classify_lead', args: { category: 'sales', priority: 'high' } });
+    if (lead.subject === 'tight unit budget' && nextTool === 'classify_lead') {
+      return completion({ kind: 'tool', tool: 'classify_lead', args: { category: 'review', priority: 'normal' } });
+    }
     if (lead.subject === 'repeat') return completion({ kind: 'tool', tool: 'get_lead', args: {} });
-    if (lead.subject === 'needs info') return completion({ kind: 'needs_info', summary: 'Нужны уточнения.' });
+    if (lead.subject === 'needs info' && nextTool === null) {
+      return completion({ kind: 'needs_info', summary: 'Нужны уточнения.' });
+    }
+    if (nextTool === 'ensure_followup_task' && lead.subject.startsWith('third step')) {
+      const corrected = input.messages[0]?.content.includes('Return the requested action for this step only.');
+      if (!corrected) return completion({ kind: 'final', summary: 'Классификация выполнена.' }, 183);
+      if (lead.subject === 'third step fails') return completion({ kind: 'tool', tool: 'ensure_followup_task', args: {} }, 20);
+    }
     if (lead.subject === 'redaction' && (!lead.message.includes('[credential removed]')
       || !lead.message.includes('[email removed]') || !lead.message.includes('[link removed]') || lead.message.includes('synthetic-secret'))) {
       return completion('{ rejected unredacted content');
     }
-    const sequence = [
+    const actions = [
       { kind: 'tool', tool: 'get_lead', args: {} },
+      { kind: 'tool', tool: 'get_linked_client', args: {} },
+      { kind: 'tool', tool: 'get_linked_deal', args: {} },
       { kind: 'tool', tool: 'classify_lead', args: { category: 'sales', priority: 'normal' } },
       { kind: 'tool', tool: 'ensure_followup_task', args: { recommendation: 'Уточнить требования.' } },
       { kind: 'tool', tool: 'save_reply_draft', args: { draft: 'Здравствуйте. Уточните необходимые услуги.' } },
-      { kind: 'final', summary: 'Рекомендация и черновик сохранены.' },
     ];
-    return completion(sequence[observations.length] ?? sequence[4]!);
+    return completion(actions.find((entry) => entry.tool === nextTool)
+      ?? { kind: 'final', summary: 'Рекомендация и черновик сохранены.' });
   },
 } as unknown as Ai;
 

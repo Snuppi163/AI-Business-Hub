@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { dealStageSchema, type Role } from '../../shared/src/index.js';
 import { leadStatusSchema } from '../../shared/src/intake.js';
 import { agentCategorySchema, agentPrioritySchema, agentTools, agentToolSchema } from '../../shared/src/agents.js';
+import { InvalidAIOutputError, type OutputIssue } from './provider.js';
 
 export const toolIds = agentTools;
 export const toolIdSchema = agentToolSchema;
@@ -100,39 +101,51 @@ export const toolActionSchema = z.discriminatedUnion('tool', [
   toolAction('save_reply_draft'),
 ]);
 
+const completionActionSchema = z.strictObject({ kind: z.enum(['final', 'needs_info']), summary: generatedText(700) });
 export const agentActionSchema = z.union([
   toolActionSchema,
-  z.strictObject({ kind: z.literal('final'), summary: generatedText(700) }),
-  z.strictObject({ kind: z.literal('needs_info'), summary: generatedText(700) }),
+  completionActionSchema,
 ]);
 
 export type AgentAction = z.infer<typeof agentActionSchema>;
 export type ToolAction = z.infer<typeof toolActionSchema>;
 
-export class AgentProtocolError extends Error {
-  readonly code = 'AI_INVALID_OUTPUT';
-
-  constructor() {
-    super('The model output did not match the agent action protocol.');
+export class AgentProtocolError extends InvalidAIOutputError {
+  constructor(issue: OutputIssue) {
+    super(issue);
     this.name = 'AgentProtocolError';
   }
 }
 
+export function stepOutputSchema(tool: ToolId | null): Record<string, unknown> {
+  const schema = z.toJSONSchema(tool ? toolAction(tool) : completionActionSchema, {
+    target: 'draft-7', io: 'input',
+  });
+  delete schema.$schema;
+  return schema;
+}
+
 export function parseAgentAction(content: string): AgentAction {
   if (content.length > 4096 || new TextEncoder().encode(content).length > 8192) {
-    throw new AgentProtocolError();
+    throw new AgentProtocolError('AI_OUTPUT_TOO_LARGE');
   }
 
   let value: unknown;
   try {
     value = JSON.parse(content);
   } catch {
-    throw new AgentProtocolError();
+    throw new AgentProtocolError('AI_OUTPUT_INVALID_JSON');
   }
 
   const action = agentActionSchema.safeParse(value);
-  if (!action.success) throw new AgentProtocolError();
-  return action.data;
+  if (action.success) return action.data;
+  const proposal = z.object({ kind: z.literal('tool'), tool: z.string(), args: z.unknown().optional() }).safeParse(value);
+  if (proposal.success) {
+    const tool = toolIdSchema.safeParse(proposal.data.tool);
+    if (!tool.success) throw new AgentProtocolError('AI_OUTPUT_UNKNOWN_TOOL');
+    if (!toolRegistry[tool.data].args.safeParse(proposal.data.args).success) throw new AgentProtocolError('AI_OUTPUT_ARGUMENTS');
+  }
+  throw new AgentProtocolError('AI_OUTPUT_ACTION_SCHEMA');
 }
 
 interface ToolPolicy {

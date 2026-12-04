@@ -81,6 +81,21 @@
 
 При отсутствии или удалении переменной следующий deployment оставляет AI выключенным. Изменение настройки агента в интерфейсе позволяет запретить ему новые действия сразу. Публичный приём и обработка CRM остаются доступными при выключенном AI.
 
+### Диагностика Lead Assistant
+
+В карточке запуска откройте конкретную попытку. `AI_INVALID_OUTPUT` в шапке запуска обозначает отказ проверки ответа. Подробный код находится в записи вызова и в событии `lead_assistant_invalid_output` в Cloudflare Live Logs.
+
+| Код попытки | Что произошло |
+| --- | --- |
+| `AI_OUTPUT_RESPONSE_JSON`, `AI_OUTPUT_ENVELOPE`, `AI_OUTPUT_TOO_LARGE` | Некорректный JSON оболочки, неожиданный формат ответа провайдера или превышение размера. |
+| `AI_OUTPUT_TRUNCATED`, `AI_OUTPUT_EMPTY`, `AI_OUTPUT_REFUSED` | Модель сообщила об обрыве, вернула пустой текст или отказалась. Отказ провайдера завершает шаг. |
+| `AI_OUTPUT_INVALID_JSON`, `AI_OUTPUT_ACTION_SCHEMA`, `AI_OUTPUT_ARGUMENTS` | Текст не разбирается целиком как JSON, схема действия либо аргументов отклонена. |
+| `AI_OUTPUT_NATIVE_TOOL`, `AI_OUTPUT_UNKNOWN_TOOL`, `AI_OUTPUT_REPEATED_TOOL`, `AI_OUTPUT_UNEXPECTED_ACTION`, `AI_OUTPUT_EARLY_COMPLETION` | Ответ запрашивает нативный, неизвестный, повторный или внеплановый инструмент либо пытается завершить работу до записей. |
+
+Для разбора достаточно времени, номера шага и попытки, кода и показанных счётчиков токенов. Приложение исключает содержимое заявки, промпт, аргументы и необработанный ответ из этих сообщений. Второй ответ проверяется по тем же схемам. Его вызов учитывается в бюджете.
+
+Production запрашивает `json_object` и проверяет договорённость приложения самостоятельно. Карточка GLM‑4.7‑Flash описывает также `json_schema` с полями `name`, `schema` и `strict`. Режим реализован в адаптере для изолированных проверок и не запрашивается рабочим приложением. Публичный Playground и Worker используют отдельные точки входа. [Схема входа GLM‑4.7‑Flash](https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/sync-input.json) · [JSON Mode](https://developers.cloudflare.com/workers-ai/features/json-mode/)
+
 ## Резервное копирование и проверка восстановления
 
 1. До изменения production сохраните отметку D1 Time Travel и версию Worker. На Free Time Travel хранит историю до семи дней. Запишите дату в UTC. [Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/)
