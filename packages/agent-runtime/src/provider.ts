@@ -15,6 +15,7 @@ export interface ProviderInput {
   model: string;
   messages: readonly AgentMessage[];
   maxOutputTokens: number;
+  outputSchema?: Record<string, unknown>;
   signal?: AbortSignal;
 }
 
@@ -49,19 +50,35 @@ export class AIProviderError extends Error {
   }
 }
 
+export const outputIssues = [
+  'AI_OUTPUT_RESPONSE_JSON', 'AI_OUTPUT_TOO_LARGE', 'AI_OUTPUT_ENVELOPE', 'AI_OUTPUT_TRUNCATED',
+  'AI_OUTPUT_REFUSED', 'AI_OUTPUT_NATIVE_TOOL', 'AI_OUTPUT_EMPTY', 'AI_OUTPUT_INVALID_JSON',
+  'AI_OUTPUT_ACTION_SCHEMA', 'AI_OUTPUT_UNKNOWN_TOOL', 'AI_OUTPUT_ARGUMENTS',
+  'AI_OUTPUT_REPEATED_TOOL', 'AI_OUTPUT_UNEXPECTED_ACTION', 'AI_OUTPUT_EARLY_COMPLETION',
+] as const;
+export const outputIssueSchema = z.enum(outputIssues);
+export type OutputIssue = z.infer<typeof outputIssueSchema>;
+
+export class InvalidAIOutputError extends AIProviderError {
+  constructor(readonly issue: OutputIssue, readonly usage?: ProviderOutput['usage'], retryable = true) {
+    super('AI_INVALID_OUTPUT', retryable);
+    this.name = 'InvalidAIOutputError';
+  }
+}
+
 const completionSchema = z.object({
   choices: z.array(z.object({
     index: z.literal(0),
-    finish_reason: z.literal('stop'),
-    message: z.object({
-      role: z.literal('assistant'),
-      content: z.string().min(1).max(4096),
-      refusal: z.null().optional(),
-      tool_calls: z.array(z.never()).max(0).optional(),
-      function_call: z.null().optional(),
-    }),
+    finish_reason: z.string(),
+    message: z.unknown(),
   })).length(1),
-  usage: z.unknown().optional(),
+});
+const assistantSchema = z.object({
+  role: z.literal('assistant'),
+  content: z.string().nullable(),
+  refusal: z.string().nullable().optional(),
+  tool_calls: z.array(z.unknown()).optional(),
+  function_call: z.unknown().optional(),
 });
 const usageSchema = z.object({
   prompt_tokens: z.int().nonnegative(),
@@ -75,7 +92,7 @@ const errorSchema = z.object({
 });
 
 async function readJson(response: Response, limit: number): Promise<unknown> {
-  if (!response.body) throw new AIProviderError('AI_INVALID_OUTPUT', true);
+  if (!response.body) throw new InvalidAIOutputError('AI_OUTPUT_RESPONSE_JSON');
   const reader = response.body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let text = '';
@@ -87,18 +104,43 @@ async function readJson(response: Response, limit: number): Promise<unknown> {
       const chunk = await reader.read();
       if (chunk.done) break;
       size += chunk.value.byteLength;
-      if (size > limit) throw new AIProviderError('AI_INVALID_OUTPUT', true);
-      text += decoder.decode(chunk.value, { stream: true });
+      if (size > limit) throw new InvalidAIOutputError('AI_OUTPUT_TOO_LARGE');
+      try {
+        text += decoder.decode(chunk.value, { stream: true });
+      } catch {
+        throw new InvalidAIOutputError('AI_OUTPUT_RESPONSE_JSON');
+      }
     }
     complete = true;
-    return JSON.parse(text + decoder.decode()) as unknown;
-  } catch (error) {
-    if (error instanceof AIProviderError) throw error;
-    throw new AIProviderError('AI_INVALID_OUTPUT', true);
+    try {
+      return JSON.parse(text + decoder.decode()) as unknown;
+    } catch {
+      throw new InvalidAIOutputError('AI_OUTPUT_RESPONSE_JSON');
+    }
   } finally {
     if (!complete) void reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
+}
+
+function decodeCompletion(payload: unknown): ProviderOutput {
+  const reported = z.object({ usage: usageSchema.optional() }).safeParse(payload);
+  const counts = reported.data?.usage;
+  const usage = counts ? { inputTokens: counts.prompt_tokens, outputTokens: counts.completion_tokens } : undefined;
+  const first = completionSchema.safeParse(payload).data?.choices[0];
+  if (!first) throw new InvalidAIOutputError('AI_OUTPUT_ENVELOPE', usage);
+  if (first.finish_reason === 'length') throw new InvalidAIOutputError('AI_OUTPUT_TRUNCATED', usage);
+  if (first.finish_reason === 'content_filter') throw new InvalidAIOutputError('AI_OUTPUT_REFUSED', usage, false);
+  if (first.finish_reason === 'tool_calls' || first.finish_reason === 'function_call') {
+    throw new InvalidAIOutputError('AI_OUTPUT_NATIVE_TOOL', usage);
+  }
+  const message = assistantSchema.safeParse(first.message).data;
+  if (first.finish_reason !== 'stop' || !message) throw new InvalidAIOutputError('AI_OUTPUT_ENVELOPE', usage);
+  if (typeof message.refusal === 'string') throw new InvalidAIOutputError('AI_OUTPUT_REFUSED', usage, false);
+  if (message.tool_calls?.length || message.function_call != null) throw new InvalidAIOutputError('AI_OUTPUT_NATIVE_TOOL', usage);
+  if (!message.content?.trim()) throw new InvalidAIOutputError('AI_OUTPUT_EMPTY', usage);
+  if (message.content.length > 4096) throw new InvalidAIOutputError('AI_OUTPUT_TOO_LARGE', usage);
+  return usage ? { content: message.content, usage } : { content: message.content };
 }
 
 function retryAfter(response: Response) {
@@ -162,22 +204,18 @@ export class WorkersAIProvider implements AIProvider {
       const response = await untilAbort(this.binding.run(supportedModel, {
         messages: [...input.messages],
         max_completion_tokens: input.maxOutputTokens,
-        response_format: { type: 'json_object' },
+        response_format: input.outputSchema
+          ? { type: 'json_schema', json_schema: { name: 'lead_assistant_step', schema: input.outputSchema, strict: true } }
+          : { type: 'json_object' },
         chat_template_kwargs: { enable_thinking: false },
+        temperature: 0,
         n: 1,
         store: false,
         stream: false,
       }, { returnRawResponse: true, signal }), signal);
       if (!response.ok) throw await untilAbort(providerFailure(response), signal);
 
-      const parsed = completionSchema.safeParse(await untilAbort(readJson(response, maxProviderBodyBytes), signal));
-      const first = parsed.data?.choices[0];
-      if (!first) throw new AIProviderError('AI_INVALID_OUTPUT', true);
-
-      const usage = usageSchema.safeParse(parsed.data?.usage);
-      const output: ProviderOutput = { content: first.message.content };
-      if (usage.success) output.usage = { inputTokens: usage.data.prompt_tokens, outputTokens: usage.data.completion_tokens };
-      return output;
+      return decodeCompletion(await untilAbort(readJson(response, maxProviderBodyBytes), signal));
     } catch (error) {
       if (input.signal?.aborted) throw new AIProviderError('AI_CANCELLED', false);
       if (timeout.aborted) throw new AIProviderError('AI_TIMEOUT', false);

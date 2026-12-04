@@ -159,8 +159,8 @@ test('drives a persisted lead through confirmation with the isolated test provid
     await expect(page.getByText('Здравствуйте. Уточните необходимые услуги.', { exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'История выполнения' })).toBeVisible()
     const saved = agentRunDetailSchema.parse(await (await page.request.get(runPath, { headers: workspaceHeaders })).json())
-    expect(saved.run).toMatchObject({ status: 'completed', leadId: lead!.id, toolsUsed: 4, step: 5 })
-    expect(saved.calls).toHaveLength(5)
+    expect(saved.run).toMatchObject({ status: 'completed', leadId: lead!.id, toolsUsed: 4, step: 4 })
+    expect(saved.calls).toHaveLength(4)
 
     for (const width of widths) {
       await page.setViewportSize({ width, height: 820 })

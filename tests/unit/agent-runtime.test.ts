@@ -3,6 +3,7 @@ import {
   AgentProtocolError,
   authorizeTool,
   parseAgentAction,
+  stepOutputSchema,
   supportedModel,
   toolIds,
   toolRegistry,
@@ -87,6 +88,58 @@ test('calls the documented Workers AI binding and returns only observed content 
   expect(await noUsage.provider.run(validInput)).toEqual({ content });
   const malformedUsage = binding(Response.json({ ...completion(content), usage: { prompt_tokens: -1 } }));
   expect(await malformedUsage.provider.run(validInput)).toEqual({ content });
+});
+
+test('uses the model-specific JSON Schema wrapper only when enabled and keeps the same token cap', async () => {
+  const { run } = binding(Response.json(completion('{"kind":"tool","tool":"classify_lead","args":{"category":"sales","priority":"normal"}}')));
+  const schema = stepOutputSchema('classify_lead');
+  expect(schema).toMatchObject({
+    type: 'object', required: ['kind', 'tool', 'args'], additionalProperties: false,
+    properties: { args: { required: ['category', 'priority'], additionalProperties: false } },
+  });
+  expect(stepOutputSchema('save_reply_draft')).toMatchObject({
+    properties: { args: { properties: { draft: { type: 'string', minLength: 1, maxLength: 1200 } } } },
+  });
+  const provider = new WorkersAIProvider({ run: run as unknown as Ai['run'] }, 100);
+  await provider.run({ ...validInput, outputSchema: schema });
+  expect(run.mock.calls).toHaveLength(1);
+  expect(run).toHaveBeenCalledWith(supportedModel, expect.objectContaining({
+    max_completion_tokens: validInput.maxOutputTokens,
+    response_format: { type: 'json_schema', json_schema: { name: 'lead_assistant_step', schema, strict: true } },
+  }), expect.any(Object));
+});
+
+test.each([
+  ['length', 'AI_OUTPUT_TRUNCATED'],
+  ['content_filter', 'AI_OUTPUT_REFUSED'],
+  ['tool_calls', 'AI_OUTPUT_NATIVE_TOOL'],
+  ['unexpected', 'AI_OUTPUT_ENVELOPE'],
+])('reports %s safely with provider token usage', async (finish, issue) => {
+  const { provider } = binding(Response.json(completion('Private model text', finish)));
+  await expect(provider.run(validInput)).rejects.toMatchObject({
+    code: 'AI_INVALID_OUTPUT', message: 'AI_INVALID_OUTPUT', issue, usage: { inputTokens: 123, outputTokens: 17 },
+    retryable: finish !== 'content_filter',
+  });
+});
+
+test('rejects a missing answer and malformed provider JSON without accepting partial content or reasoning', async () => {
+  const empty = completion('');
+  await expect(binding(Response.json(empty)).provider.run(validInput)).rejects.toMatchObject({ issue: 'AI_OUTPUT_EMPTY' });
+  const malformed = new Response('Private response body');
+  await expect(binding(malformed).provider.run(validInput)).rejects.toMatchObject({
+    issue: 'AI_OUTPUT_RESPONSE_JSON', message: 'AI_INVALID_OUTPUT',
+  });
+});
+
+test.each([
+  ['Extra prefix {"kind":"final","summary":"Done"}', 'AI_OUTPUT_INVALID_JSON'],
+  ['{"kind":"tool","tool":"delete_all","args":{}}', 'AI_OUTPUT_UNKNOWN_TOOL'],
+  ['{"kind":"tool","tool":"save_reply_draft","args":{"draft":"Гарантируем доставку завтра."}}', 'AI_OUTPUT_ARGUMENTS'],
+  ['{"kind":"final","summary":"Done","extra":"admin"}', 'AI_OUTPUT_ACTION_SCHEMA'],
+])('diagnoses an invalid proposed action without including raw content', (content, issue) => {
+  expect(() => parseAgentAction(content)).toThrow(expect.objectContaining({
+    code: 'AI_INVALID_OUTPUT', message: 'AI_INVALID_OUTPUT', issue,
+  }));
 });
 
 test('fails closed for absent binding, unapproved model, native tool calls and truncated content', async () => {

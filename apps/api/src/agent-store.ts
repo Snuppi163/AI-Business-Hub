@@ -187,6 +187,27 @@ export async function finishRun(db: D1Database, claim: AgentClaim, status: 'fail
   `).bind(status, error, ...fenceArgs(claim)).run();
 }
 
+export async function completeAgentRun(db: D1Database, claim: AgentClaim, currentVersion: number) {
+  const liveVersion = '(SELECT version FROM agent_configs WHERE id = r.agent_id AND organization_id = r.organization_id)';
+  const [completed, deferred] = await db.batch([
+    db.prepare(`
+    UPDATE agent_runs AS r SET status = 'completed',
+      error_code = CASE WHEN EXISTS (SELECT 1 FROM agent_lead_outputs o
+        WHERE o.organization_id = r.organization_id AND o.run_id = r.id AND o.category = 'review')
+        THEN 'NEEDS_INFORMATION' END,
+      lease_token = NULL, lease_until = NULL,
+      updated_at = unixepoch(), finished_at = unixepoch()
+    WHERE ${runFence} AND ${permissionFence} AND ${liveVersion} = ?
+    `).bind(...fenceArgs(claim), currentVersion),
+    db.prepare(`
+      UPDATE agent_runs AS r SET status = 'pending', due_at = unixepoch(), lease_token = NULL, lease_until = NULL,
+        updated_at = unixepoch()
+      WHERE ${runFence} AND ${permissionFence} AND ${liveVersion} <> ?
+    `).bind(...fenceArgs(claim), currentVersion),
+  ]);
+  return Boolean(completed?.meta.changes || deferred?.meta.changes);
+}
+
 export async function expireAgentApprovals(db: D1Database) {
   await db.prepare(`
     UPDATE agent_runs SET status = 'failed', error_code = 'APPROVAL_EXPIRED', updated_at = unixepoch(), finished_at = unixepoch()

@@ -1,5 +1,5 @@
 import {
-  AIProviderError, parseAgentAction, supportedModel, WorkersAIProvider,
+  AIProviderError, InvalidAIOutputError, parseAgentAction, supportedModel, WorkersAIProvider,
 } from '../../../packages/agent-runtime/src';
 import { organizationDailyUnits, platformDailyUnits, utcDayStart } from './agent-store';
 
@@ -54,9 +54,17 @@ export async function verifyAgentProvider(db: D1Database, organizationId: string
       messages: [{ role: 'system', content: 'Ответьте одним JSON-объектом: {"kind":"final","summary":"Готово"}. Только JSON.' }],
     });
     const checked = parseAgentAction(reply.content);
-    if (checked.kind !== 'final' || checked.summary !== 'Готово') throw new AIProviderError('AI_INVALID_OUTPUT', false);
+    if (checked.kind !== 'final' || checked.summary !== 'Готово') {
+      throw new InvalidAIOutputError('AI_OUTPUT_UNEXPECTED_ACTION', reply.usage, false);
+    }
   } catch (error) {
     await db.prepare("UPDATE agent_provider_smokes SET status = 'failed' WHERE id = ? AND status = 'reserved'").bind(smokeId).run();
+    if (error instanceof InvalidAIOutputError) {
+      console.warn({
+        event: 'lead_assistant_smoke_invalid_output', issue: error.issue,
+        inputTokens: error.usage?.inputTokens, outputTokens: error.usage?.outputTokens,
+      });
+    }
     if (error instanceof AIProviderError) throw error;
     throw new AIProviderError('AI_INVALID_OUTPUT', false);
   }

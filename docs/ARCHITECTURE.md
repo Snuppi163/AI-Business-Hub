@@ -90,7 +90,11 @@ sequenceDiagram
 
 ## Lead Assistant
 
-`agent-runtime.ts` захватывает запуск, готовит минимальный контекст и координирует вызов модели или одно сохранённое действие. `agent-store.ts` хранит версии, аренду, очередь и резерв бюджета. `agent-tools.ts` проверяет доступ и применяет SQL-операции. Адаптер в `packages/agent-runtime` вызывает `AI.run` для `@cf/zai-org/glm-4.7-flash` в режиме JSON Object. Собственный протокол приложения позволяет предложить зарегистрированный инструмент, итог или потребность в уточнении. Ответ целиком проверяется схемой Zod. [Карточка модели](https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/) · [Workers AI bindings](https://developers.cloudflare.com/workers-ai/get-started/workers-wrangler/)
+`agent-runtime.ts` захватывает запуск, готовит контекст и координирует вызов модели или сохранённое действие. `agent-plan.ts` выбирает следующее действие по обеим версиям конфигурации, роли, выполненным действиям и доступному бюджету. `agent-store.ts` хранит аренду, очередь и резерв бюджета. `agent-tools.ts` проверяет доступ и применяет SQL-операции. Workers AI получает `@cf/zai-org/glm-4.7-flash` в режиме JSON Object. Zod проверяет весь ответ, включая точную схему аргументов. [Карточка модели](https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/) · [Workers AI bindings](https://developers.cloudflare.com/workers-ai/get-started/workers-wrangler/)
+
+Если в конфигурации разрешены записи, агент последовательно классифицирует заявку, сохраняет рекомендацию и готовит черновик. Одно открывающее чтение допускается при запасе шагов, инструментов и оценочных единиц для всех записей. После применения разрешённых записей Worker завершает запуск по сохранённым результатам и версии активной политики. Категория `review` выставляет `NEEDS_INFORMATION`. Запуск только с чтением может получить итог модели в оставшемся шаге.
+
+Системное сообщение задаёт единственную форму ответа на текущем шаге. Инструкции владельца передаются отдельным полем пользовательских данных для содержания и тона. Ограничитель учитывает байты фактического сериализованного контекста, включая экранирование. При повторе подсказка строится из кода предыдущей ошибки. Журнал содержит только код, этап и измеренные счётчики при наличии. [Диагностика](DEPLOYMENT.md#диагностика-lead-assistant)
 
 ~~~mermaid
 stateDiagram-v2
@@ -101,7 +105,7 @@ stateDiagram-v2
   running --> waiting_approval : Требуется подтверждение записи
   waiting_approval --> pending : Однократное согласование действия
   waiting_approval --> failed : Истёк срок согласования
-  running --> completed : Итог модели сохранён
+  running --> completed : Сохранены результаты или итог чтения
   running --> failed : Отказ политики, лимит шагов или ошибка
   running --> quota_exceeded : Локальный или облачный лимит
   pending --> cancelled
@@ -149,7 +153,7 @@ flowchart TD
 | Workflows | Доступен на Free. Перед выбором фонового исполнителя нужно проверить лимиты триггеров, запусков и шагов. [Лимиты Workflows](https://developers.cloudflare.com/workflows/reference/limits/) |
 | Vectorize | Free указывает до 30 млн запрошенных и 5 млн хранимых измерений в месяц. Рабочий режим поиска определяется после проверки настройки аккаунта и операций индексации. [Цена и квоты](https://developers.cloudflare.com/vectorize/platform/pricing/) |
 
-GLM-4.7-Flash указана в документации Workers AI как многоязычная модель с JSON Object. Реальный вызов и качество ответов на русском требуют отдельной облачной проверки. Для MCP запланирована проверка Streamable HTTP в Workers. [Карточка модели](https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/) · [Спецификация MCP](https://modelcontextprotocol.io/specification/2026-07-28) · [Обработчик MCP в Workers](https://developers.cloudflare.com/agents/model-context-protocol/apis/handler-api/)
+GLM-4.7-Flash указана в документации Workers AI как многоязычная модель с JSON Object. Владелец подтвердил вызов через привязку и согласованную классификацию. Качество рекомендаций и черновиков через исправленный Worker оценивают в отдельном облачном прогоне. Для MCP запланирована проверка Streamable HTTP в Workers. [Карточка модели](https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/) · [Спецификация MCP](https://modelcontextprotocol.io/specification/2026-07-28) · [Обработчик MCP в Workers](https://developers.cloudflare.com/agents/model-context-protocol/apis/handler-api/)
 
 Денежные подписки и API ChatGPT не участвуют в работе платформы. Текущие бизнес-операции расходуют ресурсы Workers и D1. Для публичных запросов в облаке также требуется Turnstile. Локальный тест подтверждает логику, а облачное потребление CPU и лимитов оценивается после развёртывания тестового экземпляра.
 

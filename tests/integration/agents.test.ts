@@ -131,9 +131,9 @@ test('uses step budgets, strict single-use approval, stable links, and persisten
   }
   expect(testedApproval).toBe(true);
   const stored = await detail(run);
-  expect(stored.run).toMatchObject({ status: 'completed', toolsUsed: 4, step: 5, leadId: input.id });
+  expect(stored.run).toMatchObject({ status: 'completed', toolsUsed: 4, step: 4, leadId: input.id });
   expect(stored.run.estimatedUnits).toBeGreaterThan(0);
-  expect(stored.calls).toHaveLength(5);
+  expect(stored.calls).toHaveLength(4);
   expect(stored.calls.every((call) => call.inputTokens === 100 && call.outputTokens === 40)).toBe(true);
   expect(stored.actions.map((action) => action.tool)).toEqual(['get_lead', 'classify_lead', 'ensure_followup_task', 'save_reply_draft']);
   expect(stored.actions.every((action) => action.status === 'applied' && action.argsPreview === null)).toBe(true);
@@ -142,9 +142,9 @@ test('uses step budgets, strict single-use approval, stable links, and persisten
   expect(await runtime.query(`SELECT deal_id FROM leads WHERE id = '${input.id}'`)).toEqual([{ deal_id: input.dealId }]);
   expect(await runtime.query(`SELECT calls, estimated_units FROM agent_budget
     WHERE scope = 'organization' AND scope_id = '${owner.organizationId}' AND day_start = unixepoch() - unixepoch() % 86400`))
-    .toEqual([{ calls: 5, estimated_units: stored.run.estimatedUnits }]);
+    .toEqual([{ calls: 4, estimated_units: stored.run.estimatedUnits }]);
   expect(await (await api('/metrics')).json()).toEqual({
-    total: 1, completed: 1, failed: 0, active: 0, todayUnits: stored.run.estimatedUnits, todayCalls: 5, dailyLimit: 500,
+    total: 1, completed: 1, failed: 0, active: 0, todayUnits: stored.run.estimatedUnits, todayCalls: 4, dailyLimit: 500,
   });
   expect(await (await api('/metrics', 'GET', undefined, other)).json()).toMatchObject({ total: 0, todayCalls: 0 });
   const retry = await api(`/runs/${run.id}/retry`, 'POST', undefined, owner, keyed());
@@ -228,6 +228,7 @@ test('reserves budget atomically, fails closed at the cap and leaves CRM intact'
 }, 20_000);
 
 test('terminates an expired approval and rejects replay of the same action and hash', async () => {
+  await changeConfig({ tools: ['classify_lead'] });
   const input = await lead('classify');
   const run = await begin(input.id);
   await advance(run);
@@ -243,10 +244,11 @@ test('terminates an expired approval and rejects replay of the same action and h
   expect(after.actions[0]?.status).toBe('rejected');
   expect(after.output).toBeNull();
   expect((await act(run, 'approve', decision)).status).toBe(409);
+  await changeConfig({ tools: [...agentTools] });
 }, 25_000);
 
 test('keeps the reservation if D1 cannot save the model reply and never automatically repeats an uncertain call', async () => {
-  const input = await lead('classify');
+  const input = await lead('reply persistence failure');
   const run = await begin(input.id);
   await runtime.query(`
     CREATE TRIGGER test_agent_reply_failure BEFORE INSERT ON agent_actions WHEN NEW.run_id = '${run.id}'
@@ -272,7 +274,7 @@ test('keeps the reservation if D1 cannot save the model reply and never automati
 }, 25_000);
 
 test('rolls back a failed tool transaction and allows one application when reclaiming a saved proposal', async () => {
-  await changeConfig({ approvalRequired: false });
+  await changeConfig({ approvalRequired: false, tools: ['classify_lead'] });
   const input = await lead('classify');
   const first = await begin(input.id);
   await advance(first);
@@ -310,7 +312,7 @@ test('rolls back a failed tool transaction and allows one application when recla
   expect(result.actions.map((action) => action.status)).toEqual(['applied']);
   expect((await detail(first)).output).toBeNull();
   expect((await act(second, 'cancel')).status).toBe(200);
-  await changeConfig({ approvalRequired: true });
+  await changeConfig({ approvalRequired: true, tools: [...agentTools] });
 }, 30_000);
 
 test('detects credential-shaped input, duplicate tool proposals, and step exhaustion', async () => {
@@ -333,12 +335,90 @@ test('detects credential-shaped input, duplicate tool proposals, and step exhaus
   const limited = await begin((await lead('one step')).id);
   await advance(limited);
   await advance(limited);
+  const pending = (await detail(limited)).actions[0]!;
+  expect(pending).toMatchObject({ tool: 'classify_lead', status: 'waiting_approval' });
+  expect((await act(limited, 'approve', { actionId: pending.id, argsHash: pending.argsHash })).status).toBe(200);
+  await advance(limited);
   await advance(limited);
   const stopped = await detail(limited);
   expect(stopped.run).toMatchObject({ status: 'failed', step: 1, toolsUsed: 1, errorCode: 'STEP_LIMIT' });
   expect(stopped.calls).toHaveLength(1);
   await changeConfig({ maxSteps: 5 });
 });
+
+test.each(['recovers', 'fails'])('diagnoses a third-step output failure and %s within the same attempt budget', async (outcome) => {
+  const run = await begin((await lead(`third step ${outcome}`)).id);
+  for (let count = 0; count < 4; count++) await advance(run);
+  const classification = (await detail(run)).actions[1]!;
+  expect(classification).toMatchObject({ tool: 'classify_lead', status: 'waiting_approval' });
+  expect((await act(run, 'approve', { actionId: classification.id, argsHash: classification.argsHash })).status).toBe(200);
+  await advance(run);
+
+  await advance(run);
+  const pending = await detail(run);
+  expect(pending.run).toMatchObject({ status: 'pending', step: 2, errorCode: 'AI_INVALID_OUTPUT' });
+  expect(pending.calls.at(-1)).toMatchObject({ step: 3, attempt: 1, errorCode: 'AI_OUTPUT_EARLY_COMPLETION', outputTokens: 183 });
+  expect(pending.output).toMatchObject({ category: 'sales', priority: 'normal', recommendation: null, replyDraft: null });
+  await ready(run);
+  await advance(run);
+
+  if (outcome === 'fails') {
+    const failed = await detail(run);
+    expect(failed.run).toMatchObject({ status: 'failed', step: 2, errorCode: 'AI_INVALID_OUTPUT' });
+    expect(failed.calls.at(-1)).toMatchObject({ step: 3, attempt: 2, errorCode: 'AI_OUTPUT_ARGUMENTS', outputTokens: 20 });
+    expect(failed.actions).toHaveLength(2);
+    expect(failed.output).toEqual(pending.output);
+    await expect.poll(runtime.getLogs).toContain('AI_OUTPUT_ARGUMENTS');
+    expect(runtime.getLogs()).not.toContain('Классификация выполнена.');
+    return;
+  }
+
+  for (const tool of ['ensure_followup_task', 'save_reply_draft']) {
+    await advance(run);
+    const action = (await detail(run)).actions.at(-1)!;
+    expect(action).toMatchObject({ tool, status: 'waiting_approval' });
+    expect((await act(run, 'approve', { actionId: action.id, argsHash: action.argsHash })).status).toBe(200);
+    await advance(run);
+    if (tool === 'ensure_followup_task') await advance(run);
+  }
+  await advance(run);
+  const completed = await detail(run);
+  expect(completed.run).toMatchObject({ status: 'completed', toolsUsed: 4 });
+  expect(completed.calls.filter((call) => call.step === 3)).toMatchObject([
+    { attempt: 1, status: 'failed' }, { attempt: 2, status: 'completed' },
+  ]);
+  expect(completed.output).toMatchObject({ recommendation: 'Уточнить требования.', replyDraft: expect.stringContaining('Уточните') });
+}, 30_000);
+
+test.each([
+  { label: 'tight step limits', maxSteps: 3, maxToolCalls: 3, maxEstimatedUnits: 700, category: 'sales' },
+  { label: 'tight unit budget', maxSteps: 5, maxToolCalls: 8, maxEstimatedUnits: 100, category: 'review' },
+])('saves all three approved outputs before optional reads with $label', async (scenario) => {
+  const { label, category, ...limits } = scenario;
+  await changeConfig(limits);
+  try {
+    const run = await begin((await lead(label)).id);
+    for (const tool of ['classify_lead', 'ensure_followup_task', 'save_reply_draft']) {
+      await advance(run);
+      await advance(run);
+      const action = (await detail(run)).actions.at(-1)!;
+      expect(action).toMatchObject({ tool, status: 'waiting_approval' });
+      expect((await act(run, 'approve', { actionId: action.id, argsHash: action.argsHash })).status).toBe(200);
+      await advance(run);
+    }
+    await advance(run);
+    const completed = await detail(run);
+    expect(completed.run).toMatchObject({
+      status: 'completed', step: 3, toolsUsed: 3, errorCode: category === 'review' ? 'NEEDS_INFORMATION' : null,
+    });
+    expect(completed.calls).toHaveLength(3);
+    expect(completed.output).toMatchObject({
+      category, priority: 'normal', recommendation: 'Уточнить требования.', replyDraft: expect.stringContaining('Уточните'),
+    });
+  } finally {
+    await changeConfig({ maxSteps: 5, maxToolCalls: 8, maxEstimatedUnits: 700 });
+  }
+}, 30_000);
 
 test('honors a provider Retry-After beyond ten minutes', async () => {
   const run = await begin((await lead('long retry')).id);
@@ -376,7 +456,7 @@ test('schedules only leads created after explicit opt-in and stops when the prov
   const old = await lead('before automatic opt-in');
   expect((await call('/__scheduled')).status).toBe(200);
   expect(await runtime.query(`SELECT id FROM agent_runs WHERE lead_id = '${old.id}'`)).toEqual([]);
-  await changeConfig({ autoEnabled: true });
+  await changeConfig({ autoEnabled: true, tools: ['get_lead'], maxSteps: 1 });
   await new Promise((resolve) => setTimeout(resolve, 1100));
   const fresh = await lead('needs info');
   expect((await call('/__scheduled')).status).toBe(200);
