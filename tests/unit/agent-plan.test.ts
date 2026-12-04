@@ -51,4 +51,7 @@ test('isolates owner guidance and fits the exact serialized byte budget with esc
   expect(data.lead.message).toContain('[email removed]');
   expect(data.lead.message).not.toContain('synthetic-secret');
   expect(data.lead.message).not.toContain('�');
+  const [classify] = composeAgentMessages(input, 'classify_lead', [])!;
+  expect(classify?.content).toContain('sales for a service, demo, quote or purchase inquiry');
+  expect(classify?.content).toContain('Do not infer urgency');
 });

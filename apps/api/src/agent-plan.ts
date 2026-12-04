@@ -65,13 +65,13 @@ const examples = {
   get_lead: {},
   get_linked_client: {},
   get_linked_deal: {},
-  classify_lead: { category: 'review', priority: 'normal' },
+  classify_lead: { category: 'sales', priority: 'normal' },
   ensure_followup_task: { recommendation: 'Уточнить требования.' },
   save_reply_draft: { draft: 'Здравствуйте. Какие услуги вам нужны?' },
 } satisfies Record<ToolId, object>;
 
 const guidance: Partial<Record<ToolId, string>> = {
-  classify_lead: 'category: sales, support, partnership, other, review. priority: low, normal, high, urgent. Use review if uncertain. Choose values from the lead.',
+  classify_lead: 'Choose category: sales for a service, demo, quote or purchase inquiry; support for help with an existing product; partnership for cooperation; other for an unrelated request; review for unclear or incomplete information. Choose priority: normal for routine requests, low if explicitly non-urgent, high for a stated deadline or impact, urgent for immediate serious impact. Do not infer urgency.',
   ensure_followup_task: 'Write a practical next step for the existing follow-up task. Aim for 120 characters of plain text.',
   save_reply_draft: 'Write a short reply draft for human review. Aim for 160 characters of plain text. Ask a clarifying question when facts are missing.',
 };
