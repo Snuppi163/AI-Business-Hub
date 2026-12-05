@@ -4,6 +4,7 @@ import type { Translate } from './i18n'
 
 export function go(path: string) {
   if (window.location.pathname === path) return
+  if (!window.dispatchEvent(new Event('app:navigate', { cancelable: true }))) return
   window.history.pushState(null, '', path)
   window.dispatchEvent(new PopStateEvent('popstate'))
   window.scrollTo(0, 0)

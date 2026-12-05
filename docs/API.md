@@ -129,4 +129,28 @@ UUID запроса привязывается к источнику и орга
 | 503 | Недоступен ресурс, база занята или исчерпан объём хранилища |
 | 5xx | Сбой сервиса или инфраструктуры. При необработанной ошибке в ответе есть `requestId` для поиска в логах. |
 
-[Общие схемы](../packages/shared/src/index.ts) · [Схема хранения](DATABASE.md)
+## Автоматизации
+
+Префикс `/api/workflows`. Чтение требует `crm:read`, ручной запуск требует `crm:write`. Владелец создаёт, редактирует, публикует и активирует сценарий. Для изменений сервер проверяет `Origin`, `X-Workspace-Id` и `X-Workspace-User`. Запросы с чужой организацией не видят её записи.
+
+| Метод и путь | Вход и результат |
+| --- | --- |
+| `GET /api/workflows` | `{items, nextCursor}`. Параметры `cursor`, `limit` до 24 |
+| `POST /api/workflows` | `{name, graph}` и UUID в `Idempotency-Key`. Создаёт черновик с `201` или возвращает сохранённый с `200` |
+| `GET /api/workflows/:id` | Ревизия, черновик, опубликованный и активный графы, живые запреты действий |
+| `PATCH /api/workflows/:id/draft` | `{revision, name, graph}`. Конфликт даёт `409 VERSION_CONFLICT` |
+| `POST /api/workflows/validate` | `{graph}` → `{issues}` с кодом и ID проблемного блока, если доступен |
+| `POST /api/workflows/simulate` | `{graph, facts}`. Синтетические `leadStatus`, `dealStage` и `agentOutcome` либо `null`. Возвращает путь, класс возможного эффекта и ошибки проверки |
+| `POST /api/workflows/:id/publish` | `{revision}`. Возвращает новую опубликованную версию или `422 GRAPH_INVALID` с `issues` |
+| `POST /api/workflows/:id/state` | `{revision, operation}`. Операции `activate`, `disable`, `archive` |
+| `PATCH /api/workflows/:id/policy` | `{revision, blocked}`. Элементы списка `task`, `stage`, `agent` |
+| `POST /api/workflows/:id/runs` | `{version, target}` и `Idempotency-Key`. Цель `{type:"none"}` или `{type:"lead"/"deal", id}`. Версия должна быть активной. `201` для нового запроса, `200` для повтора, `409` для изменённого тела или недоступной версии, `429` при лимите |
+| `GET /api/workflows/runs` | История с `limit`, `cursor`, `workflowId` и `status` |
+| `GET /api/workflows/runs/:id` | `{run, graph, steps, attempts, audit, approval, agentRunId, canControl}`. Решение ожидающего подтверждения доступно владельцу или администратору |
+| `POST /api/workflows/runs/:id/advance` | Выполняет готовый узел. При отсутствии готового шага возвращает `409 WORKFLOW_NOT_DUE` |
+| `POST /api/workflows/runs/:id/approve` | `{nodeId, hash}`. Истечение, изменение или повтор дают `409 APPROVAL_INVALID` |
+| `POST /api/workflows/runs/:id/cancel` | Атомарно завершает активный запуск и фиксирует решение в аудите |
+
+Ручной шаг и отмена доступны владельцу, администратору или менеджеру-инициатору. Список и детали ограничены организацией. История хранит имя и номер опубликованной версии, шаги, безопасные результаты и время. По завершённым AI-узлам доступны внутренние оценочные единицы и ссылка на трассу.
+
+[Схемы автоматизаций](../packages/shared/src/workflows.ts) · [Состояния, коды и восстановление](WORKFLOWS.md) · [Схема хранения](DATABASE.md)
