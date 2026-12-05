@@ -10,6 +10,8 @@ import { createPublicLeadRoutes, logPublicIntakeFailure, type PublicIntakeEnv } 
 import { createAgentRoutes, type AgentEnv } from './agent-api';
 import { agentProvider } from './agent-provider';
 import { runAgentQueue } from './agent-runtime';
+import { createWorkflowRoutes } from './workflow-api';
+import { runWorkflowQueue } from './workflow-runtime';
 
 type WorkerEnv = AppEnv & PublicIntakeEnv & AgentEnv & { Bindings: { ASSETS: Fetcher } };
 
@@ -52,6 +54,7 @@ app.route('/api/crm', createCrmRoutes());
 app.route('/api/intake', createIntakeRoutes());
 app.route('/api/public/leads', createPublicLeadRoutes());
 app.route('/api/agents', createAgentRoutes());
+app.route('/api/workflows', createWorkflowRoutes());
 
 const renderApp: Handler<WorkerEnv> = async (c) => {
   const asset = await c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url)));
@@ -65,7 +68,8 @@ const renderApp: Handler<WorkerEnv> = async (c) => {
 };
 
 for (const path of ['/', '/index.html', '/app', '/app/clients', '/app/deals', '/app/leads', '/app/leads/:leadId',
-  '/app/sources', '/app/events', '/app/tasks', '/app/agents', '/app/agents/:runId', '/p/:sourceId']) {
+  '/app/sources', '/app/events', '/app/tasks', '/app/agents', '/app/agents/:runId',
+  '/app/workflows', '/app/workflows/:workflowId', '/app/workflows/runs/:runId', '/p/:sourceId']) {
   app.get(path, renderApp);
 }
 
@@ -109,8 +113,16 @@ app.onError((cause, c) => {
 export default {
   fetch: app.fetch,
   async scheduled(_controller: ScheduledController, env: WorkerEnv['Bindings']) {
-    await runLeadQueue(env.DB);
-    const provider = agentProvider(env);
-    if (provider) await runAgentQueue(env.DB, provider);
+    try {
+      await runLeadQueue(env.DB);
+      const provider = agentProvider(env);
+      if (provider) await runAgentQueue(env.DB, provider);
+    } finally {
+      try {
+        await runWorkflowQueue(env.DB, env);
+      } catch {
+        console.error({ event: 'workflow_queue_unavailable' });
+      }
+    }
   },
 } satisfies ExportedHandler<WorkerEnv['Bindings']>;

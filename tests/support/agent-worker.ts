@@ -12,7 +12,7 @@ function completion(action: object | string, outputTokens = 40) {
   });
 }
 
-const fakeBinding = {
+export const fixtureAgentBinding = {
   async run(_model: string, input: { messages: { role: string; content: string }[] }) {
     const data = input.messages.find((message) => message.role === 'user');
     if (!data) return completion({ kind: 'final', summary: 'Готово' });
@@ -61,12 +61,12 @@ const fakeBinding = {
 export default {
   ...app,
   scheduled(controller: ScheduledController, env: Env) {
-    return app.scheduled(controller, { ...env, AI: fakeBinding, AGENT_AI_ENABLED: '1' });
+    return app.scheduled(controller, { ...env, AI: fixtureAgentBinding, AGENT_AI_ENABLED: '1' });
   },
   async fetch(request: Request, bindings: Env, ctx: ExecutionContext) {
     const env: Env = request.headers.has('X-Test-Without-AI')
       ? bindings
-      : { ...bindings, AI: fakeBinding, AGENT_AI_ENABLED: '1' };
+      : { ...bindings, AI: fixtureAgentBinding, AGENT_AI_ENABLED: '1' };
     const url = new URL(request.url);
     if (request.method === 'POST' && url.pathname === '/__agent/claim') {
       return Response.json(await claimAgentRun(env.DB, await request.json<{ organizationId: string; runId: string }>()));

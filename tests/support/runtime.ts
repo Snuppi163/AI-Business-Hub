@@ -166,12 +166,16 @@ export async function startFixtureRuntime(options: FixtureOptions = {}) {
   try {
     await d1.migrate()
     await d1.seed()
-    const worker = await startWorker(d1.persist, options)
+    let worker = await startWorker(d1.persist, options)
     return {
-      origin: worker.origin,
-      getLogs: worker.getLogs,
+      get origin() { return worker.origin },
+      getLogs: () => worker.getLogs(),
       fixtures: d1.fixtures,
       query: d1.query,
+      async restart() {
+        await worker.dispose()
+        worker = await startWorker(d1.persist, options)
+      },
       async dispose() {
         try {
           await worker.dispose()
