@@ -17,6 +17,7 @@ const Tasks = lazy(() => import('./tasks'))
 const Sources = lazy(() => import('./sources'))
 const Events = lazy(() => import('./intake-events'))
 const Agents = lazy(() => import('./agent-studio'))
+const Workflows = lazy(() => import('./workflow-studio'))
 
 const navigation = [
   { path: '/app', label: 'overview', Icon: LayoutDashboard },
@@ -27,6 +28,7 @@ const navigation = [
   { path: '/app/sources', label: 'sources', Icon: FormInput },
   { path: '/app/events', label: 'events', Icon: ClipboardList },
   { path: '/app/agents', label: 'agents', Icon: Sparkles },
+  { path: '/app/workflows', label: 'workflows', Icon: Workflow },
 ] as const
 
 const sessionKey = ['session'] as const
@@ -137,7 +139,9 @@ function Login({ controls, t, expired, onLogin }: { controls: React.ReactNode; t
 function Shell({ path, session, language, t, controls, onSignOut }: { path: string; session: Session; language: Language; t: Translate; controls: React.ReactNode; onSignOut: () => void }) {
   const leadId = /^\/app\/leads\/([^/]+)$/.exec(path)?.[1]
   const runId = /^\/app\/agents\/([^/]+)$/.exec(path)?.[1]
-  const activePath = leadId ? '/app/leads' : runId ? '/app/agents' : path
+  const workflowId = /^\/app\/workflows\/([^/]+)$/.exec(path)?.[1]
+  const workflowRunId = /^\/app\/workflows\/runs\/([^/]+)$/.exec(path)?.[1]
+  const activePath = workflowId || workflowRunId ? '/app/workflows' : leadId ? '/app/leads' : runId ? '/app/agents' : path
   const pages = navigation.filter(({ label }) => label !== 'sources' || session.role === 'owner')
   const page = pages.find(({ path: target }) => target === activePath)
   const intake = { t, language, workspace: session }
@@ -183,6 +187,7 @@ function Shell({ path, session, language, t, controls, onSignOut }: { path: stri
           {path === '/app/tasks' && <Tasks {...intake} />}
           {path === '/app/events' && <Events {...intake} />}
           {activePath === '/app/agents' && <Agents {...intake} runId={runId} />}
+          {activePath === '/app/workflows' && <Workflows {...intake} workflowId={workflowId} runId={workflowRunId} />}
           {path === '/app/sources' && (session.role === 'owner'
             ? <Sources {...intake} />
             : <Empty icon={<FormInput aria-hidden="true" />} title={t('sources')}>{t('sourceOwnerOnly')}</Empty>)}

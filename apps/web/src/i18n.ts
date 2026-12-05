@@ -1,3 +1,4 @@
+import { workflowCopy } from './workflow-copy'
 import { agentCopy } from './agent-copy'
 import { intakeCopy } from './intake-copy'
 
@@ -5,6 +6,7 @@ export const messages = {
   ru: {
     ...intakeCopy.ru,
     ...agentCopy.ru,
+    ...workflowCopy.ru,
     product: 'AI Business Hub', crm: 'CRM', workspace: 'Рабочее пространство', overview: 'Обзор',
     clients: 'Клиенты', deals: 'Сделки', navigation: 'Навигация', openMenu: 'Открыть меню',
     light: 'Светлая тема', dark: 'Тёмная тема', language: 'Язык', logout: 'Выйти', login: 'Вход в рабочее пространство',
@@ -52,6 +54,7 @@ export const messages = {
   en: {
     ...intakeCopy.en,
     ...agentCopy.en,
+    ...workflowCopy.en,
     product: 'AI Business Hub', crm: 'CRM', workspace: 'Workspace', overview: 'Overview',
     clients: 'Clients', deals: 'Deals', navigation: 'Navigation', openMenu: 'Open menu',
     light: 'Light theme', dark: 'Dark theme', language: 'Language', logout: 'Sign out', login: 'Sign in to your workspace',

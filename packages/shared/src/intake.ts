@@ -6,7 +6,7 @@ const timestamp = z.int().min(0).max(253402300799);
 const userId = z.string().min(1).max(128);
 const contactEmail = z.string().trim().max(254).pipe(z.email()).transform((value) => value.toLowerCase());
 
-function plainText(max: number, min = 1) {
+export function plainText(max: number, min = 1) {
   return z.string().trim().normalize().min(min).max(max).refine(
     (value) => !/[<>]/.test(value) && !Array.from(value).some((char) => {
       const code = char.charCodeAt(0);

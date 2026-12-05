@@ -1,4 +1,5 @@
 import { agentConfigSchema, agentModel, type AgentConfig } from '../../../packages/shared/src/agents';
+import { agentParentAuthority } from './workflow-policy';
 
 export const runColumns = `id, lead_id AS leadId, config_version AS configVersion, source, status, step,
   tools_used AS toolsUsed, estimated_units AS estimatedUnits, due_at AS dueAt, lease_until AS leaseUntil, error_code AS errorCode,
@@ -14,14 +15,14 @@ export function fenceArgs(claim: AgentClaim) {
 }
 
 // This policy is checked in the SQL that authorizes a new external call or tool write.
-const providerVerified = `EXISTS (SELECT 1 FROM agent_provider_smokes smoke
+export const providerVerified = `EXISTS (SELECT 1 FROM agent_provider_smokes smoke
   WHERE smoke.organization_id = a.organization_id AND smoke.model = '${agentModel}'
     AND smoke.status = 'verified' AND smoke.created_at >= unixepoch() - 7 * 86400)`;
 
 export const permissionFence = `EXISTS (
   SELECT 1 FROM agent_configs a JOIN organization_members m ON m.organization_id = a.organization_id
   WHERE a.id = r.agent_id AND a.organization_id = r.organization_id AND a.enabled = 1
-    AND m.user_id = r.initiator_id AND ${providerVerified}
+    AND m.user_id = r.initiator_id AND ${providerVerified} AND ${agentParentAuthority}
     AND ((r.source = 'manual' AND m.role IN ('owner','admin','manager'))
       OR (r.source = 'automatic' AND m.role = 'owner' AND a.auto_enabled = 1 AND a.updated_by = r.initiator_id))
 )`;

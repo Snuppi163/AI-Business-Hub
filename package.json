@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.4",
+    "@xyflow/react": "13.0.3",
     "hono": "4.13.23",
     "lucide-react": "1.86.0",
     "react": "19.3.1",
